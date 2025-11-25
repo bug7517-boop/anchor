@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>幸運輪盤遊戲</title>
+    <!-- 引入 Tailwind CSS 以進行快速樣式設計 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts 的 Inter 字體 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        /* 自定義樣式 */
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+        }
+        /* 容器確保輪盤在正中心 */
+        .wheel-container {
+            position: relative;
+            width: 90vw;
+            height: 90vw;
+            max-width: 450px;
+            max-height: 450px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* 畫布樣式 */
+        canvas {
+            transition: transform 5s cubic-bezier(0.25, 0.1, 0.25, 1);
+        }
+        /* 指針樣式 */
+        .pointer {
+            position: absolute;
+            top: -15px; /* 調整指針位置 */
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            border-left: 20px solid transparent;
+            border-right: 20px solid transparent;
+            border-top: 40px solid #eab308; /* 黃色指針 */
+            filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+            z-index: 10;
+        }
+        /* 按鈕禁用時的樣式 */
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex flex-col lg:flex-row items-center justify-center min-h-screen p-4 gap-8">
+
+    <!-- 左側：參與者管理 -->
+    <div class="w-full lg:w-1/3 bg-gray-800 p-6 rounded-lg shadow-xl self-start lg:self-center">
+        <h2 class="text-2xl font-bold text-amber-400 mb-4">參與者名單</h2>
+        
+        <!-- 新增參與者表單 -->
+        <form id="addParticipantForm" class="flex gap-2 mb-4">
+            <input type="text" id="participantName" placeholder="輸入姓名..." class="flex-grow bg-gray-700 text-white rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="submit" class="bg-indigo-600 text-white font-bold px-4 py-2 rounded-md hover:bg-indigo-700 transition-colors">新增</button>
+        </form>
+
+        <!-- 參與者列表 -->
+        <div id="participantListContainer" class="max-h-60 lg:max-h-80 overflow-y-auto pr-2">
+            <ul id="participantList" class="space-y-2">
+                <!-- 參與者會動態加到這裡 -->
+            </ul>
+        </div>
+    </div>
+
+    <!-- 右側：輪盤與控制項 -->
+    <div class="w-full lg:w-2/3 flex flex-col items-center">
+        <div class="text-center mb-6">
+            <h1 class="text-4xl md:text-5xl font-bold text-amber-400 tracking-wider" style="text-shadow: 2px 2px 4px rgba(0,0,0,0.5);">幸運抽籤轉盤</h1>
+            <p id="instructionText" class="text-gray-300 mt-2">請先在左側新增至少2位參與者</p>
+        </div>
+
+        <!-- 輪盤容器 -->
+        <div class="wheel-container">
+            <div class="pointer"></div>
+            <canvas id="wheelCanvas"></canvas>
+        </div>
+
+        <!-- 結果顯示區 -->
+        <div id="result" class="mt-6 text-center min-h-[60px] flex flex-col justify-center">
+             <p id="resultText" class="text-2xl md:text-3xl font-bold text-white transition-opacity duration-500 opacity-0"></p>
+        </div>
+
+        <!-- 旋轉按鈕 -->
+        <button id="spinButton" class="mt-4 px-10 py-4 bg-green-600 text-white text-xl font-bold rounded-full shadow-lg hover:bg-green-700 active:scale-95 transition-all duration-200 ease-in-out">
+            開始抽籤
+        </button>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // DOM 元素
+            const canvas = document.getElementById('wheelCanvas');
+            const ctx = canvas.getContext('2d');
+            const spinButton = document.getElementById('spinButton');
+            const resultText = document.getElementById('resultText');
+            const addParticipantForm = document.getElementById('addParticipantForm');
+            const participantNameInput = document.getElementById('participantName');
+            const participantList = document.getElementById('participantList');
+            const instructionText = document.getElementById('instructionText');
+
+            // 狀態變數
+            let participants = [];
+            let currentRotation = 0;
+            let isSpinning = false;
+            const devicePixelRatio = window.devicePixelRatio || 1;
+            const colors = ['#ef4444', '#f97316', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6', '#d97706'];
+
+            // --- 新增功能：儲存與讀取參與者名單 ---
+            function saveParticipants() {
+                localStorage.setItem('wheelParticipants', JSON.stringify(participants));
+            }
+
+            function loadParticipants() {
+                const savedParticipants = localStorage.getItem('wheelParticipants');
+                if (savedParticipants) {
+                    participants = JSON.parse(savedParticipants);
+                }
+            }
+
+            // 更新 UI 的主函數
+            function updateUI() {
+                renderParticipantList();
+                drawWheel();
+                spinButton.disabled = participants.length < 2;
+                instructionText.textContent = participants.length < 2 ? '請先在左側新增至少2位參與者' : '點擊按鈕，抽出幸運兒！';
+                saveParticipants(); // 每次UI更新時都儲存名單
+            }
+            
+            // 渲染參與者列表
+            function renderParticipantList() {
+                participantList.innerHTML = '';
+                if (participants.length === 0) {
+                    participantList.innerHTML = '<li class="text-gray-500 text-center">目前沒有參與者</li>';
+                } else {
+                    participants.forEach((name, index) => {
+                        const li = document.createElement('li');
+                        li.className = 'flex items-center justify-between bg-gray-700 p-2 rounded-md';
+                        li.innerHTML = `
+                            <span class="text-white">${name}</span>
+                            <button data-index="${index}" class="delete-btn text-red-400 hover:text-red-600 font-bold text-xl">&times;</button>
+                        `;
+                        participantList.appendChild(li);
+                    });
+                }
+            }
+
+            // 調整畫布尺寸
+            function setupCanvas() {
+                const container = canvas.parentElement;
+                const size = Math.min(container.clientWidth, container.clientHeight);
+                canvas.width = size * devicePixelRatio;
+                canvas.height = size * devicePixelRatio;
+                canvas.style.width = `${size}px`;
+                canvas.style.height = `${size}px`;
+                ctx.scale(devicePixelRatio, devicePixelRatio);
+                drawWheel();
+            }
+
+            // 繪製輪盤
+            function drawWheel() {
+                const numSegments = participants.length;
+                const size = canvas.width / devicePixelRatio;
+                const centerX = size / 2;
+                const centerY = size / 2;
+                const radius = size / 2 - 5;
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                if (numSegments < 1) {
+                    ctx.beginPath();
+                    ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
+                    ctx.fillStyle = '#4b5563';
+                    ctx.fill();
+                    ctx.fillStyle = '#d1d5db';
+                    ctx.font = `bold ${radius * 0.15}px Inter, "Noto Sans TC"`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('新增參與者', centerX, centerY);
+                    return;
+                }
+                
+                const segmentAngle = 2 * Math.PI / numSegments;
+                ctx.font = `bold ${Math.min(18, radius * 0.1)}px Inter, "Noto Sans TC"`;
+
+                participants.forEach((name, i) => {
+                    const startAngle = i * segmentAngle;
+                    const endAngle = (i + 1) * segmentAngle;
+                    const segmentColor = colors[i % colors.length];
+
+                    ctx.beginPath();
+                    ctx.fillStyle = segmentColor;
+                    ctx.moveTo(centerX, centerY);
+                    ctx.arc(centerX, centerY, radius, startAngle, endAngle);
+                    ctx.closePath();
+                    ctx.fill();
+                    
+                    ctx.strokeStyle = '#a1a1aa';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+
+                    ctx.save();
+                    ctx.fillStyle = 'white';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    const textAngle = startAngle + segmentAngle / 2;
+                    ctx.translate(centerX + Math.cos(textAngle) * radius * 0.65, centerY + Math.sin(textAngle) * radius * 0.65);
+                    ctx.rotate(textAngle + Math.PI / 2);
+                    ctx.fillText(name, 0, 0);
+                    ctx.restore();
+                });
+            }
+
+            // 取得獲獎結果
+            function getResult(finalAngle) {
+                const degrees = finalAngle * 180 / Math.PI;
+                const normalizedAngle = (360 - (degrees % 360) + 90) % 360;
+                const segmentIndex = Math.floor(normalizedAngle / (360 / participants.length));
+                return participants[segmentIndex];
+            }
+
+            // 事件監聽器
+            addParticipantForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const name = participantNameInput.value.trim();
+                if (name && !participants.includes(name)) {
+                    participants.push(name);
+                    participantNameInput.value = '';
+                    updateUI();
+                } else if (participants.includes(name)) {
+                    alert('此參與者已存在！');
+                }
+            });
+
+            participantList.addEventListener('click', (e) => {
+                if (e.target.classList.contains('delete-btn')) {
+                    const index = parseInt(e.target.dataset.index, 10);
+                    participants.splice(index, 1);
+                    updateUI();
+                }
+            });
+            
+            spinButton.addEventListener('click', () => {
+                if (isSpinning || participants.length < 2) return;
+
+                isSpinning = true;
+                spinButton.disabled = true;
+                resultText.textContent = '';
+                resultText.classList.add('opacity-0');
+
+                const randomSpins = 4 + Math.random() * 4;
+                const randomStopAngle = Math.random() * 2 * Math.PI;
+                const totalRotation = randomSpins * 2 * Math.PI + randomStopAngle;
+
+                currentRotation += totalRotation;
+                canvas.style.transform = `rotate(${currentRotation}rad)`;
+                
+                setTimeout(() => {
+                    isSpinning = false;
+                    if (participants.length >= 2) {
+                       spinButton.disabled = false;
+                    }
+                    
+                    const winningParticipant = getResult(currentRotation);
+                    resultText.textContent = `恭喜 ${winningParticipant}！`;
+                    resultText.classList.remove('opacity-0');
+                }, 5000); // 匹配 CSS transition 時間
+            });
+
+            // 初始化
+            window.addEventListener('resize', setupCanvas);
+            loadParticipants(); // 頁面載入時讀取儲存的名單
+            setupCanvas();
+            updateUI();
+        });
+    </script>
+</body>
+</html>
